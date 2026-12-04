@@ -141,10 +141,13 @@ public class Connection {
     private static final long EXPIRES_IN = 432000; // five days
     private static final double RENEW_AFTER_FRACTION_OF_LIFETIME = 0.8;
     private static final String SIGN_IN_URL = "https://" + AmazonEchoControlBindingConstants.SIGN_IN_HOST;
-    // Amazon answers /api/notifications with 400 ThrottlingException for the app agent the binding otherwise
-    // sends, and with 200 for a browser agent; a quiet window of hours does not clear the 400.
+    // Amazon answers /api/notifications with 400 ThrottlingException for the AmazonWebView app agent, and with 200
+    // for a browser agent; a quiet window of hours does not clear the 400.
     private static final String NOTIFICATIONS_USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) "
             + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
+    private static final String AUTH_USER_AGENT = "AmazonWebView/Amazon Alexa/"
+            + AmazonEchoControlBindingConstants.API_VERSION + "/iOS/" + AmazonEchoControlBindingConstants.DI_OS_VERSION
+            + "/iPhone";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final Logger logger = LoggerFactory.getLogger(Connection.class);
@@ -154,6 +157,7 @@ public class Connection {
     private final Gson gson;
 
     private LoginData loginData;
+    private volatile Map<String, String> smartHomeEndpointIdByEntityId = Map.of();
     // The request builder holds this exact instance, so it must never be replaced, only cleared.
     private final CookieManager cookieManager = new CookieManager();
     private final HttpRequestBuilder requestBuilder;
@@ -200,6 +204,10 @@ public class Connection {
         }
 
         ensureSequenceNodeDispatcherIsRunning();
+    }
+
+    public void setUserAgent(String userAgent) {
+        requestBuilder.setUserAgent(userAgent);
     }
 
     public HttpRequestBuilder getRequestBuilder() {
@@ -333,7 +341,8 @@ public class Connection {
 
             // Fail fast instead of retrying a rejected registration payload; a failed login is retried manually.
             org.openhab.binding.amazonechocontrol.internal.dto.response.AuthRegisterTO registerResponse = requestBuilder
-                    .post("https://api.amazon.com/auth/register").withContent(registerAppRequest)
+                    .post("https://api.amazon.com/auth/register").withHeader("User-Agent", AUTH_USER_AGENT)
+                    .withContent(registerAppRequest)
                     .withHeaders(Map.of("x-amzn-identity-auth-domain", "api.amazon.com")).retry(false)
                     .syncSend(org.openhab.binding.amazonechocontrol.internal.dto.response.AuthRegisterTO.class);
             AuthRegisterResponseTO registerAppResponse = registerResponse.response;
@@ -364,7 +373,7 @@ public class Connection {
 
             HttpRequestBuilder.HttpResponse response = requestBuilder
                     .put("https://api.amazonalexa.com/v1/devices/@self/capabilities")
-                    .withContent(CAPABILITY_REGISTRATION)
+                    .withHeader("User-Agent", AUTH_USER_AGENT).withContent(CAPABILITY_REGISTRATION)
                     .withHeaders(Map.of(HttpHeader.AUTHORIZATION.toString(), "Bearer " + tokens.bearer.accessToken))
                     .retry(false).syncSend();
             if (response.statusCode() != NO_CONTENT_204 && response.statusCode() != OK_200) {
@@ -401,8 +410,8 @@ public class Connection {
 
         String url = getRetailUrl() + "/ap/exchangetoken";
 
-        ExchangeTokenTO exchangeToken = requestBuilder.post(url).withContent(exchangePostData).withHeader("Cookie", "")
-                .syncSend(ExchangeTokenTO.class);
+        ExchangeTokenTO exchangeToken = requestBuilder.post(url).withHeader("User-Agent", AUTH_USER_AGENT)
+                .withContent(exchangePostData).withHeader("Cookie", "").syncSend(ExchangeTokenTO.class);
 
         CookieStore cookieStore = cookieManager.getCookieStore();
         exchangeToken.response.tokens.cookies
@@ -441,7 +450,8 @@ public class Connection {
                     + "&current_version=6.12.4";
 
             AuthTokenTO tokenResponse = requestBuilder.post("https://api.amazon.com/auth/token")
-                    .withContent(renewTokenPostData).syncSend(AuthTokenTO.class);
+                    .withHeader("User-Agent", AUTH_USER_AGENT).withContent(renewTokenPostData)
+                    .syncSend(AuthTokenTO.class);
 
             String accessToken = tokenResponse.accessToken;
             this.accessToken = accessToken;
@@ -582,6 +592,7 @@ public class Connection {
 
     public void logout(boolean reset) {
         cookieManager.getCookieStore().removeAll();
+        smartHomeEndpointIdByEntityId = Map.of();
         if (reset) {
             loginData = new LoginData(cookieManager);
         } else {
@@ -664,7 +675,98 @@ public class Connection {
         }
     }
 
+    public void setSmartHomeEndpointIds(Map<String, String> endpointIdByEntityId) {
+        smartHomeEndpointIdByEntityId = Map.copyOf(endpointIdByEntityId);
+    }
+
     public Map<String, JsonArray> getSmartHomeDeviceStatesJson(Set<SmartHomeBaseDevice> devices)
+            throws ConnectionException {
+        Map<String, String> applianceIdByEndpointId = graphQlEndpointsOf(devices);
+        try {
+            return getPhoenixStates(devices, applianceIdByEndpointId.isEmpty());
+        } catch (ConnectionException phoenixFailure) {
+            if (!isRejectedByAmazon(phoenixFailure) || applianceIdByEndpointId.isEmpty()) {
+                throw phoenixFailure;
+            }
+            logger.debug("Phoenix state request failed with status {}, reading {} endpoints through GraphQL",
+                    phoenixFailure.getHttpStatus(), applianceIdByEndpointId.size());
+            try {
+                return getGraphQlStates(applianceIdByEndpointId);
+            } catch (ConnectionException graphQlFailure) {
+                phoenixFailure.addSuppressed(graphQlFailure);
+                throw phoenixFailure;
+            }
+        }
+    }
+
+    private Map<String, String> graphQlEndpointsOf(Set<SmartHomeBaseDevice> devices) {
+        Map<String, String> endpointIdByEntityId = smartHomeEndpointIdByEntityId;
+        Map<String, String> applianceIdByEndpointId = new HashMap<>();
+        for (SmartHomeBaseDevice device : devices) {
+            if (device instanceof JsonSmartHomeDevice smartHomeDevice
+                    && smartHomeDevice.entityId instanceof String entityId
+                    && smartHomeDevice.applianceId instanceof String applianceId
+                    && endpointIdByEntityId.get(entityId) instanceof String endpointId) {
+                applianceIdByEndpointId.put(endpointId, applianceId);
+            }
+        }
+        return applianceIdByEndpointId;
+    }
+
+    private Map<String, JsonArray> getGraphQlStates(Map<String, String> applianceIdByEndpointId)
+            throws ConnectionException {
+        List<String> endpointIds = List.copyOf(applianceIdByEndpointId.keySet());
+        Map<String, JsonArray> statesByApplianceId = new HashMap<>();
+        ConnectionException firstFailure = null;
+        for (int from = 0; from < endpointIds.size(); from += GraphQlSmartHome.ENDPOINTS_PER_REQUEST) {
+            List<String> batch = endpointIds.subList(from,
+                    Math.min(endpointIds.size(), from + GraphQlSmartHome.ENDPOINTS_PER_REQUEST));
+            try {
+                getGraphQlBatchStates(batch).forEach((endpointId, states) -> {
+                    String applianceId = applianceIdByEndpointId.get(endpointId);
+                    if (applianceId != null) {
+                        statesByApplianceId.put(applianceId, states);
+                    }
+                });
+            } catch (ConnectionException batchFailure) {
+                logger.debug("GraphQL state request for {} endpoints failed with status {}", batch.size(),
+                        batchFailure.getHttpStatus());
+                if (firstFailure == null) {
+                    firstFailure = batchFailure;
+                } else {
+                    firstFailure.addSuppressed(batchFailure);
+                }
+                if (HttpRequestBuilder.isThrottled(batchFailure.getHttpStatus(), batchFailure.getAmazonErrorType())) {
+                    break;
+                }
+            }
+        }
+        if (firstFailure != null && statesByApplianceId.isEmpty()) {
+            throw firstFailure;
+        }
+        Set<String> withoutState = new HashSet<>(applianceIdByEndpointId.values());
+        withoutState.removeAll(statesByApplianceId.keySet());
+        if (!withoutState.isEmpty()) {
+            logger.debug("GraphQL returned no state for requested entities {}", withoutState);
+        }
+        return statesByApplianceId;
+    }
+
+    private Map<String, JsonArray> getGraphQlBatchStates(List<String> endpointIds) throws ConnectionException {
+        JsonObject response = requestBuilder.post(getAlexaServer() + GraphQlSmartHome.PATH)
+                .withContent(GraphQlSmartHome.featuresRequest(endpointIds)).retry(false).syncSend(JsonObject.class);
+        if (!GraphQlSmartHome.hasEndpoints(response)) {
+            throw new ConnectionException("GraphQL answered the state request without endpoints");
+        }
+        return GraphQlSmartHome.phoenixStatesByEndpointId(response);
+    }
+
+    private static boolean isRejectedByAmazon(ConnectionException failure) {
+        return failure.getHttpStatus() >= 400
+                && !HttpRequestBuilder.isThrottled(failure.getHttpStatus(), failure.getAmazonErrorType());
+    }
+
+    private Map<String, JsonArray> getPhoenixStates(Set<SmartHomeBaseDevice> devices, boolean retryClientErrors)
             throws ConnectionException {
         JsonObject requestObject = new JsonObject();
         JsonArray stateRequests = new JsonArray();
@@ -702,7 +804,7 @@ public class Connection {
             logger.debug("Requesting smart home states for {} entities", pendingEntityIds.size());
         }
         JsonObject responseObject = requestBuilder.post(getAlexaServer() + "/api/phoenix/state")
-                .withContent(requestObject).syncSend(JsonObject.class);
+                .withContent(requestObject).retryClientErrors(retryClientErrors).syncSend(JsonObject.class);
 
         JsonElement deviceStatesElement = responseObject.get("deviceStates");
         if (deviceStatesElement == null || !deviceStatesElement.isJsonArray()) {
@@ -824,8 +926,12 @@ public class Connection {
         controlRequests.add(controlRequest);
         json.add("controlRequests", controlRequests);
 
+        String endpointId = smartHomeEndpointIdByEntityId.get(entityId);
+        JsonObject graphQlRequest = endpointId == null ? null
+                : GraphQlSmartHome.controlRequest(endpointId, action, values);
         try {
-            JsonObject result = requestBuilder.put(url).withContent(json).syncSend(JsonObject.class);
+            JsonObject result = requestBuilder.put(url).withContent(json).retryClientErrors(graphQlRequest == null)
+                    .syncSend(JsonObject.class);
             if (result == null) {
                 return;
             }
@@ -839,7 +945,28 @@ public class Connection {
                 }
             }
         } catch (ConnectionException e) {
-            logger.warn("Request to URL '{}' failed: {}", url, e.getMessage());
+            if (graphQlRequest != null && isRejectedByAmazon(e)) {
+                sendThroughGraphQl(entityId, action, graphQlRequest, e.getHttpStatus());
+            } else {
+                logger.warn("Request to URL '{}' failed: {}", url, e.getMessage());
+            }
+        }
+    }
+
+    private void sendThroughGraphQl(String entityId, String action, JsonObject request, int phoenixStatus) {
+        logger.debug("Phoenix rejected smart home command {} for {} with status {}, sending it through GraphQL", action,
+                entityId, phoenixStatus);
+        try {
+            JsonObject response = requestBuilder.post(getAlexaServer() + GraphQlSmartHome.PATH).withContent(request)
+                    .retry(false).syncSend(JsonObject.class);
+            if (!GraphQlSmartHome.isAcknowledged(response)) {
+                logger.warn("Smart home device command {} for {} was not acknowledged through GraphQL", action,
+                        entityId);
+                logger.trace("GraphQL answer: {}", response);
+            }
+        } catch (ConnectionException e) {
+            logger.warn("Smart home device command {} for {} failed through Phoenix ({}) and GraphQL: {}", action,
+                    entityId, phoenixStatus, e.getMessage());
         }
     }
 

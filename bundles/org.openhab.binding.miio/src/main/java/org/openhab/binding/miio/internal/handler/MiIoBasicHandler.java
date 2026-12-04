@@ -16,11 +16,15 @@ import static org.openhab.binding.miio.internal.MiIoBindingConstants.*;
 
 import java.awt.Color;
 import java.io.IOException;
+import java.io.StringReader;
+import java.math.BigDecimal;
 import java.net.URL;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -87,15 +91,20 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonIOException;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 
 /**
  * The {@link MiIoBasicHandler} is responsible for handling commands, which are
  * sent to one of the channels.
  *
  * @author Marcel Verpaalen - Initial contribution
+ * @author Marcel Verpaalen - Add JSON parameter type
  */
 @NonNullByDefault
 public class MiIoBasicHandler extends MiIoAbstractHandler {
@@ -228,11 +237,21 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
                             command = new DecimalType(((QuantityType<?>) command).toBigDecimal());
                         }
                     }
-                    if (paramType == CommandParameterType.COLOR) {
+                    if (paramType == CommandParameterType.JSON) {
+                        if (command instanceof StringType) {
+                            value = parseActionInput(action, command.toString());
+                        } else {
+                            logger.debug("Parameter type JSON only accepts text, command '{}' not send", command);
+                        }
+                    } else if (paramType == CommandParameterType.COLOR) {
                         if (command instanceof HSBType) {
                             HSBType hsb = (HSBType) command;
+                            // the brightness action only sends values from 1% on
+                            float brightness = hsb.getBrightness().intValue() >= 1
+                                    && handlesBrightnessSeparately(miIoBasicChannel) ? 1
+                                            : hsb.getBrightness().floatValue() / 100;
                             Color color = Color.getHSBColor(hsb.getHue().floatValue() / 360,
-                                    hsb.getSaturation().floatValue() / 100, hsb.getBrightness().floatValue() / 100);
+                                    hsb.getSaturation().floatValue() / 100, brightness);
                             value = new JsonPrimitive(
                                     (color.getRed() << 16) + (color.getGreen() << 8) + color.getBlue());
                         } else if (command instanceof DecimalType) {
@@ -285,7 +304,11 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
                     }
                     // the value is inside a parameter, e.g. [{"piid": 1, "value": "$value$"}]
                     boolean valueInParameters = false;
-                    if (value != null && value.isJsonPrimitive() && hasNestedValueToken(parameters)) {
+                    if (paramType == CommandParameterType.EMPTY && !action.isMiOtAction() && parameters.size() > 1
+                            && parameters.equals(value)) {
+                        // several parameters are the command parameters, send them as written
+                        valueInParameters = true;
+                    } else if (value != null && value.isJsonPrimitive() && hasNestedValueToken(parameters)) {
                         JsonElement replaced = replaceValueToken(parameters.deepCopy(), value.getAsJsonPrimitive());
                         if (action.isMiOtAction()) {
                             // for an action the parameters are the input list
@@ -354,6 +377,27 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
         } else {
             logger.debug("Actions not loaded yet, or none available");
         }
+    }
+
+    /**
+     * Checks whether the channel writes the brightness with its own action and adds it again when reading the color.
+     */
+    private static boolean handlesBrightnessSeparately(MiIoBasicChannel channel) {
+        if (getSourceProperties(channel).isEmpty()) {
+            return false;
+        }
+        for (MiIoDeviceAction action : channel.getActions()) {
+            MiIoDeviceActionCondition condition = action.getCondition();
+            if (condition != null && "BrightnessExisting".equalsIgnoreCase(condition.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> getSourceProperties(MiIoBasicChannel channel) {
+        String transformation = channel.getTransformation();
+        return transformation != null ? Conversions.getSourceProperties(transformation) : List.of();
     }
 
     /**
@@ -548,6 +592,31 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
         return element;
     }
 
+    /**
+     * Parses the command text as the complete input list of a MIoT action, e.g. {@code ["C7795", 11, 180]}.
+     *
+     * @return the list, or null when the action is no MIoT action or the text is no JSON list of numbers, texts and
+     *         booleans
+     */
+    private @Nullable JsonElement parseActionInput(MiIoDeviceAction action, String text) {
+        if (!action.isMiOtAction()) {
+            logger.debug("Parameter type JSON is only supported for MIoT actions, command '{}' not send", text);
+            return null;
+        }
+        try (JsonReader reader = new JsonReader(new StringReader(text))) {
+            reader.setStrictness(Strictness.STRICT);
+            JsonElement input = JsonParser.parseReader(reader);
+            if (input.isJsonArray() && reader.peek() == JsonToken.END_DOCUMENT
+                    && input.getAsJsonArray().asList().stream().allMatch(JsonElement::isJsonPrimitive)) {
+                return input;
+            }
+        } catch (JsonParseException | IOException e) {
+            // handled below
+        }
+        logger.debug("Command '{}' is no JSON list, not send", text);
+        return null;
+    }
+
     protected void forceStatusUpdate() {
         updateDataCache.invalidateValue();
         miIoScheduler.schedule(() -> {
@@ -663,10 +732,7 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
             getPropString.add(childId);
             maxProperties++;
         }
-        for (MiIoBasicChannel miChannel : refreshList) {
-            if (customRefreshIntervalCheck(miChannel) || !linkedChannelCheck(miChannel)) {
-                continue;
-            }
+        for (MiIoBasicChannel miChannel : getChannelsToRefresh()) {
             JsonElement property;
             if (miChannel.isMiOt()) {
                 JsonObject json = new JsonObject();
@@ -690,6 +756,24 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
             sendRefreshProperties(command, getPropString);
         }
         return true;
+    }
+
+    /**
+     * Returns the linked channels that are due, plus the channels of the properties their transformations read.
+     */
+    private List<MiIoBasicChannel> getChannelsToRefresh() {
+        Set<MiIoBasicChannel> due = new HashSet<>();
+        for (MiIoBasicChannel miChannel : refreshList) {
+            if (!customRefreshIntervalCheck(miChannel) && linkedChannelCheck(miChannel)) {
+                due.add(miChannel);
+            }
+        }
+        Set<String> missing = new HashSet<>();
+        due.forEach(channel -> missing.addAll(getSourceProperties(channel)));
+        due.forEach(channel -> missing.remove(channel.getProperty()));
+        // keeps the database order; removing the property adds each source once
+        return refreshList.stream().filter(channel -> due.contains(channel) || missing.remove(channel.getProperty()))
+                .toList();
     }
 
     protected void sendRefreshProperties(String command, JsonArray getPropString) {
@@ -995,25 +1079,11 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
                     }
                     break;
                 case "switch":
-                    if (val.getAsJsonPrimitive().isNumber()) {
-                        updateState(basicChannel.getChannel(), OnOffType.from(val.getAsInt() > 0));
-                    } else {
-                        String strVal = val.getAsString().toLowerCase();
-                        updateState(basicChannel.getChannel(),
-                                "on".equals(strVal) || "true".equals(strVal) || "1".equals(strVal) ? OnOffType.ON
-                                        : OnOffType.OFF);
-                    }
+                    updateState(basicChannel.getChannel(), OnOffType.from(isOn(val, "on", "true")));
                     break;
                 case "contact":
-                    if (val.getAsJsonPrimitive().isNumber()) {
-                        updateState(basicChannel.getChannel(),
-                                val.getAsInt() > 0 ? OpenClosedType.OPEN : OpenClosedType.CLOSED);
-                    } else {
-                        String strVal = val.getAsString().toLowerCase();
-                        updateState(basicChannel.getChannel(),
-                                "open".equals(strVal) || "on".equals(strVal) || "true".equals(strVal)
-                                        || "1".equals(strVal) ? OpenClosedType.OPEN : OpenClosedType.CLOSED);
-                    }
+                    updateState(basicChannel.getChannel(),
+                            isOn(val, "open", "on", "true") ? OpenClosedType.OPEN : OpenClosedType.CLOSED);
                     break;
                 case "color":
                     if (val.isJsonPrimitive()
@@ -1042,6 +1112,19 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Checks whether a value read from the device means on: a number (also as text) above 0, or one of the given
+     * texts.
+     */
+    private static boolean isOn(JsonElement val, String... onTexts) {
+        String text = val.getAsJsonPrimitive().getAsString().toLowerCase();
+        try {
+            return new BigDecimal(text).compareTo(BigDecimal.ONE) >= 0;
+        } catch (NumberFormatException e) {
+            return Arrays.asList(onTexts).contains(text);
+        }
     }
 
     protected void quantityTypeUpdate(MiIoBasicChannel basicChannel, JsonElement val, String type) {
@@ -1117,7 +1200,7 @@ public class MiIoBasicHandler extends MiIoAbstractHandler {
                                 Utils.sanitizeForLog(response.getResult()));
                         final MiIoBasicChannel ch = getCustomRefreshChannel(channel);
                         boolean updated = false;
-                        if (ch != null && hasValue(response.getResult())) {
+                        if (ch != null && response.getResponse().has("result") && hasValue(response.getResult())) {
                             if (response.getResult().isJsonArray()) {
                                 JsonArray cmdResponse = response.getResult().getAsJsonArray();
                                 final String transformation = ch.getTransformation();
