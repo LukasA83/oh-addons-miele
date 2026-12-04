@@ -143,6 +143,9 @@ public final class MieleCloudBindingConstants {
      */
     public static final String CONFIG_PARAM_LOCALE = "locale";
 
+    public static final String CONFIG_PARAM_REQUEST_TIMEOUT = "requestTimeout";
+
+    public static final String CONFIG_PARAM_USE_SSE_ACTION_DATA = "useSseEvents";
     /**
      * Name of the property storing the number of plates for hobs.
      */

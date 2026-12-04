@@ -12,6 +12,7 @@
  */
 package org.openhab.binding.mielecloud.internal.handler;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.Set;
@@ -260,6 +261,10 @@ public class MieleBridgeHandler extends BaseBridgeHandler
         }
         getWebservice().setAccessToken(accessToken.get());
         updateProperty(MieleCloudBindingConstants.PROPERTY_ACCESS_TOKEN, accessToken.get());
+        getWebservice().setRequestTimeoutInSeconds(
+                ((BigDecimal) getConfig().get(MieleCloudBindingConstants.CONFIG_PARAM_REQUEST_TIMEOUT)).longValue());
+        getWebservice().setSseEventDataForActions(
+                (Boolean) getConfig().get(MieleCloudBindingConstants.CONFIG_PARAM_USE_SSE_ACTION_DATA));
     }
 
     @Override

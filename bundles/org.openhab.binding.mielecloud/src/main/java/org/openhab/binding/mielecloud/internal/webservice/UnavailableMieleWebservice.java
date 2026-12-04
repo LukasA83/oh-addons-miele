@@ -115,4 +115,14 @@ public final class UnavailableMieleWebservice implements MieleWebservice {
     @Override
     public void close() throws Exception {
     }
+
+    @Override
+    public void setRequestTimeoutInSeconds(Long seconds) {
+        logger.warn("Cannot set request timeout: The Miele cloud service is not available.");
+    }
+
+    @Override
+    public void setSseEventDataForActions(Boolean useSseEventData) {
+        logger.warn("Cannot set SseEventDataForActions: The Miele cloud service is not available.");
+    }
 }

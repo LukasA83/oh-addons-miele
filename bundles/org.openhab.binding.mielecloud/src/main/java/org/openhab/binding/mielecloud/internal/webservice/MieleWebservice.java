@@ -31,6 +31,15 @@ public interface MieleWebservice extends AutoCloseable {
     void setAccessToken(String accessToken);
 
     /**
+     * Sets request timeout in seconds.
+     * 
+     * @param seconds
+     */
+    void setRequestTimeoutInSeconds(Long seconds);
+
+    void setSseEventDataForActions(Boolean useSseEventData);
+
+    /**
      * Returns whether an access token is available.
      */
     boolean hasAccessToken();

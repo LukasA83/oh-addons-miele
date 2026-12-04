@@ -62,6 +62,10 @@ public class ActionsCollection {
         return actions.keySet();
     }
 
+    public Map<String, Actions> getAllActions() {
+        return actions;
+    }
+
     public Actions getActions(String identifier) {
         Actions actions = this.actions.get(identifier);
         if (actions == null) {

@@ -109,7 +109,7 @@ public class RequestFactoryImplTest {
         RequestFactoryImpl requestFactory = createRequestFactoryImpl(requestMock, defaultLanguageProvider);
 
         // when:
-        Request request = requestFactory.createGetRequest(URL, ACCESS_TOKEN);
+        Request request = requestFactory.createGetRequest(URL, ACCESS_TOKEN, REQUEST_TIMEOUT);
 
         // then:
         assertEquals(requestMock, request);
@@ -128,7 +128,7 @@ public class RequestFactoryImplTest {
         RequestFactoryImpl requestFactory = createRequestFactoryImpl(requestMock, defaultLanguageProvider);
 
         // when:
-        Request request = requestFactory.createPutRequest(URL, ACCESS_TOKEN, JSON_CONTENT);
+        Request request = requestFactory.createPutRequest(URL, ACCESS_TOKEN, JSON_CONTENT, REQUEST_TIMEOUT);
 
         // then:
         assertEquals(requestMock, request);
@@ -150,7 +150,7 @@ public class RequestFactoryImplTest {
         RequestFactoryImpl requestFactory = createRequestFactoryImpl(requestMock, defaultLanguageProvider);
 
         // when:
-        Request request = requestFactory.createPostRequest(URL, ACCESS_TOKEN);
+        Request request = requestFactory.createPostRequest(URL, ACCESS_TOKEN, REQUEST_TIMEOUT);
 
         // then:
         assertEquals(requestMock, request);
@@ -175,7 +175,7 @@ public class RequestFactoryImplTest {
         });
 
         // when:
-        Request request = requestFactory.createGetRequest(URL, ACCESS_TOKEN);
+        Request request = requestFactory.createGetRequest(URL, ACCESS_TOKEN, REQUEST_TIMEOUT);
 
         // then:
         assertEquals(requestMock, request);
@@ -194,7 +194,7 @@ public class RequestFactoryImplTest {
         RequestFactoryImpl requestFactory = createRequestFactoryImpl(requestMock, emptyStringLanguageProvider);
 
         // when:
-        Request request = requestFactory.createGetRequest(URL, ACCESS_TOKEN);
+        Request request = requestFactory.createGetRequest(URL, ACCESS_TOKEN, REQUEST_TIMEOUT);
 
         // then:
         assertEquals(requestMock, request);

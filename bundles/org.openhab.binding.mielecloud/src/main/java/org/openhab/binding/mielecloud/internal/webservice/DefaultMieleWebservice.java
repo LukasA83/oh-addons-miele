@@ -15,6 +15,7 @@ package org.openhab.binding.mielecloud.internal.webservice;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -72,6 +73,8 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
     private final Logger logger = LoggerFactory.getLogger(DefaultMieleWebservice.class);
 
     private Optional<String> accessToken = Optional.empty();
+    private Optional<Long> requestTimeoutInSeconds = Optional.empty();
+    private Optional<Boolean> useSseActionData = Optional.empty();
     private final RequestFactory requestFactory;
 
     private final DeviceStateDispatcher deviceStateDispatcher;
@@ -80,6 +83,8 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
     private final RetryStrategy retryStrategy;
 
     private final SseConnection sseConnection;
+
+    private final long REQUEST_TIMEOUT_DEFAULT = 5;
 
     /**
      * Creates a new {@link DefaultMieleWebservice} with default retry configuration which is to retry failed operations
@@ -95,6 +100,7 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
                         new AuthorizationFailedRetryStrategy(configuration.getTokenRefresher(),
                                 configuration.getServiceHandle())),
                 new DeviceStateDispatcher(), configuration.getScheduler());
+        this.requestTimeoutInSeconds = Optional.of(REQUEST_TIMEOUT_DEFAULT);
     }
 
     /**
@@ -112,6 +118,16 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
     @Override
     public void setAccessToken(String accessToken) {
         this.accessToken = Optional.of(accessToken);
+    }
+
+    @Override
+    public void setRequestTimeoutInSeconds(Long requestTimeoutInSeconds) {
+        this.requestTimeoutInSeconds = Optional.of(requestTimeoutInSeconds);
+    }
+
+    @Override
+    public void setSseEventDataForActions(Boolean useSseEventData) {
+        this.useSseActionData = Optional.of(useSseEventData);
     }
 
     @Override
@@ -152,23 +168,32 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
                     // data. Thus, receiving an actions update via SSE is used as a trigger to fetch the actions state
                     // from the /actions endpoint as a workaround. See
                     // https://github.com/openhab/openhab-addons/issues/12500
-                    for (String deviceIdentifier : ActionsCollection.fromJson(event.getData()).getDeviceIdentifiers()) {
-                        try {
-                            fetchActions(deviceIdentifier);
-                        } catch (MieleWebserviceException e) {
-                            logger.warn("Failed to fetch action state for device {}: {} - {}", deviceIdentifier,
-                                    e.getConnectionError(), e.getMessage());
-                        } catch (AuthorizationFailedException e) {
-                            logger.warn("Failed to fetch action state for device {}: {}", deviceIdentifier,
-                                    e.getMessage());
-                            onConnectionError(ConnectionError.AUTHORIZATION_FAILED, 0);
-                            break;
-                        } catch (TooManyRequestsException e) {
-                            logger.warn("Failed to fetch action state for device {}: {}", deviceIdentifier,
-                                    e.getMessage());
-                            break;
+
+                    for (Map.Entry<String, Actions> entry : ActionsCollection.fromJson(event.getData()).getAllActions()
+                            .entrySet()) {
+                        if (useSseActionData.get()) {
+                            deviceStateDispatcher.dispatchActionStateUpdates(entry.getKey(), entry.getValue());
+                            // logger.warn("Used SSE event data for action update, skipped request to API.");
+                        } else {
+                            String deviceIdentifier = entry.getKey();
+                            try {
+                                fetchActions(deviceIdentifier);
+                            } catch (MieleWebserviceException e) {
+                                logger.warn("Failed to fetch action state for device {}: {} - {}", deviceIdentifier,
+                                        e.getConnectionError(), e.getMessage());
+                            } catch (AuthorizationFailedException e) {
+                                logger.warn("Failed to fetch action state for device {}: {}", deviceIdentifier,
+                                        e.getMessage());
+                                onConnectionError(ConnectionError.AUTHORIZATION_FAILED, 0);
+                                break;
+                            } catch (TooManyRequestsException e) {
+                                logger.warn("Failed to fetch action state for device {}: {}", deviceIdentifier,
+                                        e.getMessage());
+                                break;
+                            }
                         }
                     }
+
                     break;
 
                 case SSE_EVENT_TYPE_DEVICES:
@@ -250,7 +275,8 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
 
         try {
             logger.debug("Invalidating Miele webservice access token.");
-            Request request = requestFactory.createPostRequest(ENDPOINT_LOGOUT, accessToken.get());
+            Request request = requestFactory.createPostRequest(ENDPOINT_LOGOUT, accessToken.get(),
+                    requestTimeoutInSeconds.get());
             this.accessToken = Optional.empty();
             sendRequest(request);
         } catch (MieleWebserviceTransientException e) {
@@ -308,7 +334,7 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
         try {
             logger.debug("Fetch action state description for Miele device {}", deviceId);
             Request request = requestFactory.createGetRequest(String.format(ENDPOINT_ACTIONS, deviceId),
-                    accessToken.get());
+                    accessToken.get(), requestTimeoutInSeconds.get());
             ContentResponse response = sendRequest(request);
             HttpUtil.checkHttpSuccess(response);
             Actions actions = GSON.fromJson(response.getContentAsString(), Actions.class);
@@ -342,7 +368,7 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
             }
 
             Request request = requestFactory.createPutRequest(String.format(ENDPOINT_ACTIONS, deviceId),
-                    accessToken.get(), json);
+                    accessToken.get(), json, requestTimeoutInSeconds.get());
             ContentResponse response = sendRequest(request);
             HttpUtil.checkHttpSuccess(response);
         }, e -> {

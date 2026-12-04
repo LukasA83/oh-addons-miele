@@ -34,6 +34,8 @@ import org.slf4j.LoggerFactory;
 class SseStreamParser {
     private static final String SSE_KEY_EVENT = "event:";
     private static final String SSE_KEY_DATA = "data:";
+    private static final String SSE_ERROR_HTML = "<html>";
+    private static final String SSE_ERROR_TITLE = "<head><title>";
 
     private final Logger logger = LoggerFactory.getLogger(SseStreamParser.class);
 
@@ -54,7 +56,9 @@ class SseStreamParser {
         try {
             String line = null;
             while ((line = reader.readLine()) != null) {
-                onLineReceived(line);
+                if (!onLineReceived(line)) {
+                    break;
+                }
             }
 
             silentlyCloseReader();
@@ -79,9 +83,9 @@ class SseStreamParser {
         }
     }
 
-    private void onLineReceived(String line) {
+    private Boolean onLineReceived(String line) {
         if (line.isEmpty()) {
-            return;
+            return true;
         }
 
         if (line.startsWith(SSE_KEY_EVENT)) {
@@ -95,8 +99,21 @@ class SseStreamParser {
             } else {
                 onServerSentEventCallback.accept(new ServerSentEvent(event, data));
             }
+        } else if (line.startsWith(SSE_ERROR_HTML)) {
+            event = "ERROR";
+        } else if (line.startsWith(SSE_ERROR_TITLE)) {
+            String event = this.event;
+            String data = line.substring(SSE_ERROR_TITLE.length(), line.indexOf("</") - 1).trim();
+
+            if (event == null) {
+                logger.warn("Received error without prior event payload.");
+            } else {
+                logger.warn("Server error received: {}", data);
+            }
+            return false;
         } else {
             logger.warn("Unable to parse line from SSE stream: {}", line);
         }
+        return true;
     }
 }

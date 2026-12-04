@@ -28,6 +28,16 @@
 				<label>@text/thing-type.config.mielecloud.account.locale.label</label>
 				<description>@text/thing-type.config.mielecloud.account.locale.description</description>
 			</parameter>
+			<parameter name="useSseEvents" type="boolean">
+				<label>Use SSE event data for action updates</label>
+				<description>Use SSE events for action updates and not request extra action update on any SSE event</description>
+				<default>false</default>
+			</parameter>
+			<parameter name="requestTimeout" type="integer">
+				<label>Webrequest timeout</label>
+				<description>Webrequest timeout in seconds</description>
+				<default>5</default>
+			</parameter>
 		</config-description>
 	</bridge-type>
 </thing:thing-descriptions>

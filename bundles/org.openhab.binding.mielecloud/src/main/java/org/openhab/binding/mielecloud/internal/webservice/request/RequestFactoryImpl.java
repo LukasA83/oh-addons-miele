@@ -32,9 +32,10 @@ import org.openhab.core.io.net.http.HttpClientFactory;
  */
 @NonNullByDefault
 public class RequestFactoryImpl implements RequestFactory {
-    private static final long REQUEST_TIMEOUT = 5;
-    private static final long EXTENDED_REQUEST_TIMEOUT = 10;
+    private final long REQUEST_TIMEOUT = 5;
+    private long EXTENDED_REQUEST_TIMEOUT = REQUEST_TIMEOUT * 2;
     private static final TimeUnit REQUEST_TIMEOUT_UNIT = TimeUnit.SECONDS;
+    private boolean useSseEvents = false;
 
     private final HttpClient httpClient;
     private final LanguageProvider languageProvider;
@@ -85,19 +86,19 @@ public class RequestFactoryImpl implements RequestFactory {
     }
 
     @Override
-    public Request createGetRequest(String url, String accessToken) {
-        return createDefaultHttpRequest(url, accessToken, REQUEST_TIMEOUT).method(HttpMethod.GET);
+    public Request createGetRequest(String url, String accessToken, long timeout) {
+        return createDefaultHttpRequest(url, accessToken, timeout).method(HttpMethod.GET);
     }
 
     @Override
-    public Request createPutRequest(String url, String accessToken, String jsonContent) {
-        return createDefaultHttpRequest(url, accessToken, EXTENDED_REQUEST_TIMEOUT).method(HttpMethod.PUT)
+    public Request createPutRequest(String url, String accessToken, String jsonContent, long timeout) {
+        return createDefaultHttpRequest(url, accessToken, timeout * 2).method(HttpMethod.PUT)
                 .content(new StringContentProvider("application/json", jsonContent, StandardCharsets.UTF_8));
     }
 
     @Override
-    public Request createPostRequest(String url, String accessToken) {
-        return createDefaultHttpRequest(url, accessToken, REQUEST_TIMEOUT).method(HttpMethod.POST);
+    public Request createPostRequest(String url, String accessToken, long timeout) {
+        return createDefaultHttpRequest(url, accessToken, timeout).method(HttpMethod.POST);
     }
 
     @Override

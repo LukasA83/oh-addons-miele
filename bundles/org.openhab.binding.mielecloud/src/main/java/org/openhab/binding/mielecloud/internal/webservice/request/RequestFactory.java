@@ -30,7 +30,7 @@ public interface RequestFactory extends AutoCloseable {
      * @param accessToken The OAuth2 access token for bearer authentication.
      * @return The {@link Request}.
      */
-    Request createGetRequest(String url, String accessToken);
+    Request createGetRequest(String url, String accessToken, long timeout);
 
     /**
      * Creates a PUT {@link Request} for the given URL decorated with all required headers to interact with the Miele
@@ -41,7 +41,7 @@ public interface RequestFactory extends AutoCloseable {
      * @param jsonContent Json content to send in the body of the request.
      * @return The {@link Request}.
      */
-    Request createPutRequest(String url, String accessToken, String jsonContent);
+    Request createPutRequest(String url, String accessToken, String jsonContent, long timeout);
 
     /**
      * Creates a POST {@link Request} for the given URL decorated with all required headers to interact with the Miele
@@ -51,7 +51,7 @@ public interface RequestFactory extends AutoCloseable {
      * @param accessToken The OAuth2 access token for bearer authentication.
      * @return The {@link Request}.
      */
-    Request createPostRequest(String url, String accessToken);
+    Request createPostRequest(String url, String accessToken, long timeout);
 
     /**
      * Creates a GET request prepared for HTTP event stream data (also referred to as Server Sent Events, SSE).
