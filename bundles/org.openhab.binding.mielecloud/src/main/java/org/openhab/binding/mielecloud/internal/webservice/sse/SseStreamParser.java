@@ -101,8 +101,10 @@ class SseStreamParser {
             }
         } else if (line.startsWith(SSE_ERROR_HTML)) {
             event = "ERROR";
+            // logger.warn("Received html error: {}", line);
         } else if (line.startsWith(SSE_ERROR_TITLE)) {
             String event = this.event;
+            // logger.warn("Server error received before processing: {}", line);
             String data = line.substring(SSE_ERROR_TITLE.length(), line.indexOf("</") - 1).trim();
 
             if (event == null) {

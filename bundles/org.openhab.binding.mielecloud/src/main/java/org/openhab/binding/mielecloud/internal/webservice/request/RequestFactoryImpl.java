@@ -35,7 +35,6 @@ public class RequestFactoryImpl implements RequestFactory {
     private final long REQUEST_TIMEOUT = 5;
     private long EXTENDED_REQUEST_TIMEOUT = REQUEST_TIMEOUT * 2;
     private static final TimeUnit REQUEST_TIMEOUT_UNIT = TimeUnit.SECONDS;
-    private boolean useSseEvents = false;
 
     private final HttpClient httpClient;
     private final LanguageProvider languageProvider;
@@ -101,7 +100,7 @@ public class RequestFactoryImpl implements RequestFactory {
     @Override
     public Request createPutRequest(String url, String accessToken, String jsonContent, long timeout) {
         return createDefaultHttpRequest(url, accessToken, timeout * 2).method(HttpMethod.PUT)
-                .content(new StringContentProvider("application/json", jsonContent, StandardCharsets.UTF_8));
+                .body(new StringRequestContent("application/json", jsonContent, StandardCharsets.UTF_8));
     }
 
     @Override
