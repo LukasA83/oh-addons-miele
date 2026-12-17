@@ -217,7 +217,7 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
     @Override
     public void fetchActions(String deviceId) {
         Actions actions = retryStrategy.performRetryableOperation(() -> getActions(deviceId),
-                e -> logger.warn("Cannot poll action state: {}. Retrying...", e.getMessage()));
+                e -> logger.debug("Cannot poll action state, retrying: {}", e.getMessage()));
         if (actions != null) {
             deviceStateDispatcher.dispatchActionStateUpdates(deviceId, actions);
         } else {

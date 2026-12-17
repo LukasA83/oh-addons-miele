@@ -28,6 +28,7 @@
     <module>org.openhab.automation.pwm</module>
     <module>org.openhab.automation.pythonscripting</module>
     <!-- io -->
+    <module>org.openhab.io.eebus</module>
     <module>org.openhab.io.homekit</module>
     <module>org.openhab.io.hueemulation</module>
     <module>org.openhab.io.mcp</module>
@@ -145,6 +146,7 @@
     <module>org.openhab.binding.dsmr</module>
     <module>org.openhab.binding.dwdpollenflug</module>
     <module>org.openhab.binding.dwdunwetter</module>
+    <module>org.openhab.binding.e3dc</module>
     <module>org.openhab.binding.easee</module>
     <module>org.openhab.binding.echonetlite</module>
     <module>org.openhab.binding.ecobee</module>
@@ -161,6 +163,7 @@
     <module>org.openhab.binding.emotiva</module>
     <module>org.openhab.binding.energenie</module>
     <module>org.openhab.binding.energidataservice</module>
+    <module>org.openhab.binding.energycharts</module>
     <module>org.openhab.binding.energyforecast</module>
     <module>org.openhab.binding.enigma2</module>
     <module>org.openhab.binding.enocean</module>
@@ -210,7 +213,7 @@
     <module>org.openhab.binding.guntamatic</module>
     <module>org.openhab.binding.haassohnpelletstove</module>
     <module>org.openhab.binding.harmonyhub</module>
-    <module>org.openhab.binding.hasslink</module>
+    <module>org.openhab.binding.hassbridge</module>
     <module>org.openhab.binding.haywardomnilogic</module>
     <module>org.openhab.binding.hccrubbishcollection</module>
     <module>org.openhab.binding.hdanywhere</module>
@@ -332,6 +335,7 @@
     <module>org.openhab.binding.mystrom</module>
     <module>org.openhab.binding.myuplink</module>
     <module>org.openhab.binding.myvaillant</module>
+    <module>org.openhab.binding.nadavr</module>
     <module>org.openhab.binding.nanoleaf</module>
     <module>org.openhab.binding.neato</module>
     <module>org.openhab.binding.neeo</module>
@@ -470,6 +474,7 @@
     <module>org.openhab.binding.systeminfo</module>
     <module>org.openhab.binding.tacmi</module>
     <module>org.openhab.binding.tado</module>
+    <module>org.openhab.binding.tailwind</module>
     <module>org.openhab.binding.tankerkoenig</module>
     <module>org.openhab.binding.tapocontrol</module>
     <module>org.openhab.binding.tasmotaplug</module>
@@ -952,21 +957,32 @@
       <build>
         <plugins>
           <plugin>
-            <groupId>org.codehaus.mojo</groupId>
-            <artifactId>build-helper-maven-plugin</artifactId>
+            <groupId>org.codehaus.gmavenplus</groupId>
+            <artifactId>gmavenplus-plugin</artifactId>
             <executions>
               <execution>
                 <id>configure-markdownlint-path</id>
                 <goals>
-                  <goal>bsh-property</goal>
+                  <goal>execute</goal>
                 </goals>
                 <phase>validate</phase>
                 <configuration>
-                  <source>// Avoid absolute paths with spaces and platform-dependent argument quoting.
-                    config = session.getRequest().getMultiModuleProjectDirectory().toPath().resolve(".github/markdownlint.yaml");
-                    project.getProperties().setProperty("markdownlint.config.path", project.getBasedir().toPath().relativize(config).toString().replace(java.io.File.separatorChar, '/'));</source>
+                  <scripts>
+                    <script><![CDATA[
+                      // Avoid absolute paths with spaces and platform-dependent argument quoting.
+                      def config = session.getRequest().getMultiModuleProjectDirectory().toPath().resolve('.github/markdownlint.yaml')
+                      def relative = project.getBasedir().toPath().relativize(config).toString().replace((char) java.io.File.separatorChar, (char) '/')
+                      project.getProperties().setProperty('markdownlint.config.path', relative)
+                    ]]></script>
+                  </scripts>
                 </configuration>
               </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>build-helper-maven-plugin</artifactId>
+            <executions>
               <execution>
                 <id>configure-markdownlint</id>
                 <goals>
