@@ -179,7 +179,7 @@ public final class DefaultMieleWebservice implements MieleWebservice, SseListene
                             try {
                                 fetchActions(deviceIdentifier);
                             } catch (MieleWebserviceException e) {
-                                logger.warn("Failed to fetch action state for device {}: {} - {}", deviceIdentifier,
+                                logger.debug("Failed to fetch action state for device {}: {} - {}", deviceIdentifier,
                                         e.getConnectionError(), e.getMessage());
                             } catch (AuthorizationFailedException e) {
                                 logger.warn("Failed to fetch action state for device {}: {}", deviceIdentifier,

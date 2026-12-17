@@ -96,7 +96,7 @@ class SseStreamParser {
         } else if (line.startsWith(SSE_ERROR_TITLE)) {
             String event = this.event;
             // logger.warn("Server error received before processing: {}", line);
-            String data = line.substring(SSE_ERROR_TITLE.length(), line.indexOf("</") - 1).trim();
+            String data = line.substring(SSE_ERROR_TITLE.length(), line.indexOf("</")).trim();
 
             if (event == null) {
                 logger.warn("Received error without prior event payload.");
